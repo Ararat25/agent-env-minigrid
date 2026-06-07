@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.pkl
+checkpoints/
+plots/
+report/
+data/train_trajectories.pkl
+data/val_trajectories.pkl
+.DS_Store
+*.log
+wandb/

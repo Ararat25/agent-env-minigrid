@@ -1,0 +1,16 @@
+grpo:
+  checkpoint: "checkpoints/sft/best_model.pth"
+  output_dir: "checkpoints/grpo_action"
+  output_dir_text: "checkpoints/grpo_text_action"
+  env_name: "MiniGrid-Empty-6x6-v0"
+  num_iterations: 1000
+  group_size: 8
+  lr: 1.0e-5
+  beta: 0.01
+  clip_epsilon: 0.2
+  batch_size: 16
+  max_steps_per_episode: 100
+  eval_interval: 50
+  log_interval: 10
+  seed: 42
+  temperature: 1.0
