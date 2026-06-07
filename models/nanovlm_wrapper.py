@@ -44,12 +44,16 @@ class NanoVLMWrapper(nn.Module):
         self.prompt_ids = None
         self._init_prompt()
 
+    @property
+    def device(self):
+        return next(self.vlm.decoder.parameters()).device
+
     def _init_prompt(self):
         prompt = " What action to take?"
         tokens = self.vlm.tokenizer.encode(prompt, add_special_tokens=False)
         self.prompt_ids = torch.tensor(tokens, dtype=torch.long).unsqueeze(0)
 
-    def _process_image(self, image):
+    def _process_image(self, image, device=None):
         if isinstance(image, torch.Tensor):
             if image.dim() == 3:
                 if image.shape[0] in (3, 1):
@@ -69,7 +73,10 @@ class NanoVLMWrapper(nn.Module):
             image = Image.fromarray(image).convert("RGB")
         elif not isinstance(image, Image.Image):
             image = Image.fromarray(np.array(image)).convert("RGB")
-        return self.img_transform(image).unsqueeze(0)
+        pixel_values = self.img_transform(image).unsqueeze(0)
+        if device is not None:
+            pixel_values = pixel_values.to(device)
+        return pixel_values
 
     def _embed_input(self, pixel_values, input_ids=None):
         image_embd = self.vlm.vision_encoder(pixel_values)
@@ -93,10 +100,7 @@ class NanoVLMWrapper(nn.Module):
 
         loss = None
         if labels is not None:
-            num_img_tokens = (pixel_values.size(0), self.cfg.vit_img_size // self.cfg.vit_patch_size)
-            num_img_tokens = (num_img_tokens[0] // self.cfg.mp_pixel_shuffle_factor) ** 2
-            full_labels = torch.full_like(logits[:, :, 0], -100, dtype=torch.long)
-            img_token_count = combined_embd.size(1) - input_ids.size(1)
+            full_labels = torch.full_like(logits[:, :, 0], -100, dtype=torch.long, device=logits.device)
             if labels.dim() == 1:
                 labels = labels.unsqueeze(1)
             full_labels[:, -labels.size(1):] = labels
@@ -106,7 +110,7 @@ class NanoVLMWrapper(nn.Module):
 
     @torch.no_grad()
     def predict_action(self, image, prompt=None):
-        pixel_values = self._process_image(image)
+        pixel_values = self._process_image(image, device=self.device)
         logits, _ = self.forward(pixel_values)
         last_logits = logits[0, -1, :]
         action_logits = last_logits[self.action_token_ids]
@@ -114,7 +118,7 @@ class NanoVLMWrapper(nn.Module):
 
     @torch.no_grad()
     def predict_action_logits(self, image, prompt=None):
-        pixel_values = self._process_image(image)
+        pixel_values = self._process_image(image, device=self.device)
         logits, _ = self.forward(pixel_values)
         last_logits = logits[0, -1, :]
         action_logits = last_logits[self.action_token_ids]
@@ -123,14 +127,14 @@ class NanoVLMWrapper(nn.Module):
 
     @torch.no_grad()
     def generate_actions_batch(self, images, prompt=None):
-        batch_pixels = torch.cat([self._process_image(img) for img in images], dim=0)
+        batch_pixels = torch.cat([self._process_image(img, device=self.device) for img in images], dim=0)
         logits, _ = self.forward(batch_pixels)
         last_logits = logits[:, -1, :]
         best_ids = torch.argmax(last_logits[:, self.action_token_ids], dim=-1)
         return [ACTION_NAMES[idx.item()] for idx in best_ids]
 
     def compute_action_loss(self, images, target_actions, prompt=None):
-        batch_pixels = torch.cat([self._process_image(img) for img in images], dim=0)
+        batch_pixels = torch.cat([self._process_image(img, device=self.device) for img in images], dim=0)
 
         target_ids = []
         for a in target_actions:
