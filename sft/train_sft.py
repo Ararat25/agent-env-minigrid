@@ -58,6 +58,7 @@ def main():
     parser.add_argument("--warmup_ratio", type=float, default=0.1)
     parser.add_argument("--log_interval", type=int, default=50)
     parser.add_argument("--eval_interval", type=int, default=200)
+    parser.add_argument("--gradient_accumulation_steps", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -118,16 +119,19 @@ def main():
         epoch_total = 0
 
         pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}")
+        optimizer.zero_grad()
         for batch_idx, (images, actions, action_ids) in enumerate(pbar):
-            optimizer.zero_grad()
             loss = model.compute_action_loss(images, actions)
+            loss = loss / args.gradient_accumulation_steps
             loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
-            scheduler.step()
-
-            epoch_loss += loss.item()
+            epoch_loss += loss.item() * args.gradient_accumulation_steps
             global_step += 1
+
+            if (batch_idx + 1) % args.gradient_accumulation_steps == 0:
+                nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+                scheduler.step()
+                optimizer.zero_grad()
 
             with torch.no_grad():
                 preds = model.generate_actions_batch(images)
